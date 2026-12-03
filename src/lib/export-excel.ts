@@ -1,5 +1,5 @@
 import type { Image, SheetData, SheetOptions } from "write-excel-file/browser";
-import type { Category, InventoryItem, InventoryRow } from "@/lib/inventory";
+import { getStockLocationLabel, type Category, type InventoryItem, type InventoryRow } from "@/lib/inventory";
 
 type ExcelColumns = NonNullable<SheetOptions<Blob>["columns"]>;
 
@@ -15,6 +15,7 @@ const COLUMNS: ExcelColumns = [
   { width: 42 },
   { width: 12 },
   { width: 10 },
+  { width: 14 },
 ];
 
 const THUMBNAIL_MAX_PX = 84;
@@ -192,6 +193,7 @@ export function buildInventorySheetData(
     { value: "Description", ...headerStyle },
     { value: "Quantity", ...headerStyle, align: "right" as const },
     { value: "Unit", ...headerStyle },
+    { value: "Location", ...headerStyle },
   ];
 
   const imageRows = new Set(embeddedImages.map((img) => img.anchor.row));
@@ -205,6 +207,7 @@ export function buildInventorySheetData(
       { type: String, value: item.description, wrap: true, alignVertical: "center" },
       { type: Number, value: item.quantity, alignVertical: "center" },
       { type: String, value: item.unit, alignVertical: "center" },
+      { type: String, value: getStockLocationLabel(item.location), alignVertical: "center" },
     ];
   });
 

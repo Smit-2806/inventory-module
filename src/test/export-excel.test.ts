@@ -9,6 +9,7 @@ const SAMPLE_ITEMS: InventoryItem[] = [
     category: "boxes",
     name: "Cardboard Box",
     description: "Medium shipping carton",
+    location: "upstairs",
     quantity: 25,
     unit: "pcs",
     image_path: "box.jpg",
@@ -20,6 +21,7 @@ const SAMPLE_ITEMS: InventoryItem[] = [
     category: "boxes",
     name: "Tape Roll",
     description: "Packing tape 2 inch",
+    location: "",
     quantity: 12,
     unit: "pcs",
     image_path: null,
@@ -42,6 +44,29 @@ describe("filterInventoryRows", () => {
     expect(filtered[0]?.sr).toBe(2);
     expect(filtered[0]?.item.name).toBe("Tape Roll");
   });
+
+  it("matches exact Sr. No. and places it first when searching a number", () => {
+    const items = [
+      { ...SAMPLE_ITEMS[0]!, id: "1", description: "Size 2x2" },
+      { ...SAMPLE_ITEMS[1]!, id: "2", name: "Plain Item", description: "No digits" },
+    ];
+    const filtered = filterInventoryRows(items, "2");
+    expect(filtered.map((r) => r.sr)).toEqual([2, 1]);
+  });
+
+  it("filters by exactQty (==) and sorts by quantity ascending or descending", () => {
+    const items = [
+      { ...SAMPLE_ITEMS[0]!, id: "1", quantity: 25 },
+      { ...SAMPLE_ITEMS[1]!, id: "2", quantity: 10 },
+      { ...SAMPLE_ITEMS[1]!, id: "3", name: "Small Item", quantity: 4 },
+    ];
+
+    const exactTen = filterInventoryRows(items, "", { exactQty: 10 });
+    expect(exactTen.map((r) => r.item.quantity)).toEqual([10]);
+
+    const allDesc = filterInventoryRows(items, "", { sortBy: "qty_desc" });
+    expect(allDesc.map((r) => r.item.quantity)).toEqual([25, 10, 4]);
+  });
 });
 
 describe("buildInventorySheetData", () => {
@@ -59,7 +84,7 @@ describe("buildInventorySheetData", () => {
     const { sheetName, columns, data, images } = buildInventorySheetData("food", rows, [embeddedImage]);
 
     expect(sheetName).toBe("Food Edible");
-    expect(columns).toHaveLength(6);
+    expect(columns).toHaveLength(7);
     expect(images).toHaveLength(1);
     expect(data).toHaveLength(3);
     expect(data[0]?.map((c) => (typeof c === "object" && c !== null && "value" in c ? c.value : c))).toEqual([
@@ -69,6 +94,7 @@ describe("buildInventorySheetData", () => {
       "Description",
       "Quantity",
       "Unit",
+      "Location",
     ]);
 
     // Row 2 (item 1) has an embedded photo: empty Image cell value + 70pt row height.
