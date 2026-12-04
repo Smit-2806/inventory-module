@@ -125,6 +125,7 @@ export const inventoryQuery = (category: Category) =>
         .from("inventory_items")
         .select("*")
         .eq("category", category)
+        .order("sort_order", { ascending: true, nullsFirst: false })
         .order("created_at", { ascending: true })
         .order("id", { ascending: true });
       if (error) throw new Error(error.message);
