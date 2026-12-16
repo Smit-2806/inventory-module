@@ -120,6 +120,8 @@ const BUCKET = "inventory-images";
 export const inventoryQuery = (category: Category) =>
   queryOptions({
     queryKey: ["inventory", category],
+    staleTime: 1000 * 60 * 5,
+    gcTime: 1000 * 60 * 30,
     queryFn: async (): Promise<InventoryItem[]> => {
       const { data, error } = await supabase
         .from("inventory_items")
@@ -245,13 +247,22 @@ export async function compressImageForUpload(
       ctx.fillRect(0, 0, width, height);
       ctx.drawImage(bitmap, 0, 0, width, height);
 
-      const compressed = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob((blob) => resolve(blob), "image/jpeg", quality),
+      let outputType = "image/webp";
+      let outputExt = "webp";
+      let compressed = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob((blob) => resolve(blob), outputType, quality),
       );
+      if (!compressed) {
+        outputType = "image/jpeg";
+        outputExt = "jpg";
+        compressed = await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob((blob) => resolve(blob), outputType, quality),
+        );
+      }
       if (!compressed || compressed.size >= file.size) {
         return fallback;
       }
-      return { body: compressed, contentType: "image/jpeg", ext: "jpg" };
+      return { body: compressed, contentType: outputType, ext: outputExt };
     } finally {
       bitmap.close();
     }
@@ -263,31 +274,69 @@ export async function compressImageForUpload(
 export async function uploadImage(file: File): Promise<string> {
   const { body, contentType, ext } = await compressImageForUpload(file);
   const path = `${crypto.randomUUID()}.${ext}`;
-  const { error } = await supabase.storage.from(BUCKET).upload(path, body, { contentType });
+  const { error } = await supabase.storage.from(BUCKET).upload(path, body, {
+    contentType,
+    cacheControl: "31536000",
+  });
   if (error) throw new Error(error.message);
   return path;
 }
 
 export async function saveItem(input: ItemInput, id?: string, placement?: SavePlacement) {
-  let createdAt: string | undefined;
+  let sortOrder: number | undefined;
 
   if (placement) {
-    const currentIndex = id ? placement.items.findIndex((i) => i.id === id) : -1;
-    const isSamePosition = id && currentIndex !== -1 && currentIndex + 1 === placement.targetSr;
-    if (!isSamePosition) {
-      const { targetCreatedAt, updates } = computeTimestampPlacement(placement.items, placement.targetSr, id);
-      if (updates.length) {
+    const items = placement.items;
+    const currentIndex = id ? items.findIndex((i) => i.id === id) : -1;
+    const oldSr = currentIndex !== -1 ? currentIndex + 1 : items.length + 1;
+    const maxSr = id ? Math.max(1, items.length) : items.length + 1;
+    const targetSr = Math.max(1, Math.min(maxSr, Math.trunc(placement.targetSr)));
+
+    if (!id) {
+      // Insert new item at targetSr and shift items at targetSr..end forward by 1.
+      const toShift = items.slice(targetSr - 1).map((item, offset) => ({
+        id: item.id,
+        sort_order: targetSr + offset + 1,
+      }));
+      if (toShift.length) {
         await Promise.all(
-          updates.map(async (u) => {
+          toShift.map(async (u) => {
             const { error } = await supabase
               .from("inventory_items")
-              .update({ created_at: u.created_at })
+              .update({ sort_order: u.sort_order } as never)
               .eq("id", u.id);
             if (error) throw new Error(error.message);
           }),
         );
       }
-      createdAt = targetCreatedAt;
+      sortOrder = targetSr;
+    } else if (targetSr !== oldSr) {
+      const updates: { id: string; sort_order: number }[] = [];
+      if (targetSr < oldSr) {
+        // Moving up (e.g. 90 -> 62): shift 62..89 forward to 63..90.
+        for (let i = targetSr - 1; i < oldSr - 1; i++) {
+          const row = items[i];
+          if (row) updates.push({ id: row.id, sort_order: i + 2 });
+        }
+      } else {
+        // Moving down (e.g. 62 -> 90): shift 63..90 back to 62..89.
+        for (let i = oldSr; i < targetSr; i++) {
+          const row = items[i];
+          if (row) updates.push({ id: row.id, sort_order: i });
+        }
+      }
+      if (updates.length) {
+        await Promise.all(
+          updates.map(async (u) => {
+            const { error } = await supabase
+              .from("inventory_items")
+              .update({ sort_order: u.sort_order } as never)
+              .eq("id", u.id);
+            if (error) throw new Error(error.message);
+          }),
+        );
+      }
+      sortOrder = targetSr;
     }
   }
 
@@ -298,11 +347,11 @@ export async function saveItem(input: ItemInput, id?: string, placement?: SavePl
     quantity: input.quantity,
     unit: input.unit,
     image_url: input.image_path,
-    ...(createdAt ? { created_at: createdAt } : {}),
+    ...(sortOrder !== undefined ? { sort_order: sortOrder } : {}),
   };
   const { error } = id
-    ? await supabase.from("inventory_items").update(row).eq("id", id)
-    : await supabase.from("inventory_items").insert(row);
+    ? await supabase.from("inventory_items").update(row as never).eq("id", id)
+    : await supabase.from("inventory_items").insert(row as never);
   if (error) throw new Error(error.message);
 }
 

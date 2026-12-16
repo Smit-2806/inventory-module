@@ -264,13 +264,22 @@ function ItemsTable({
                 </td>
               </tr>
             )}
-            {rows.map(({ item, sr }) => (
+            {rows.map(({ item, sr }, index) => (
               <tr key={item.id} className="border-b last:border-0 hover:bg-muted/50">
                 <td className="px-4 py-2 text-muted-foreground">{sr}</td>
                 <td className="px-4 py-2">
                   {item.image_src ? (
                     <button type="button" onClick={() => setPreview(item)} aria-label={`View image of ${item.name}`}>
-                      <img src={item.image_src} alt={item.name} loading="lazy" className="h-24 w-24 rounded object-cover border" />
+                      <img
+                        src={item.image_src}
+                        alt={item.name}
+                        width={96}
+                        height={96}
+                        loading={index < 6 ? "eager" : "lazy"}
+                        fetchPriority={index === 0 ? "high" : "auto"}
+                        decoding="async"
+                        className="h-24 w-24 rounded object-cover border"
+                      />
                     </button>
                   ) : (
                     <div className="flex h-10 w-10 items-center justify-center rounded border bg-muted">
