@@ -210,10 +210,60 @@ export function computeTimestampPlacement(
   return { targetCreatedAt: new Date(targetMs).toISOString(), updates };
 }
 
+const UPLOAD_MAX_DIMENSION = 1280;
+const UPLOAD_JPEG_QUALITY = 0.8;
+
+/**
+ * Compresses and resizes an image file using HTML canvas before uploading to Supabase Storage.
+ * Falls back to the original file if canvas is unavailable or compression does not shrink the file.
+ */
+export async function compressImageForUpload(
+  file: File,
+  { maxDimension = UPLOAD_MAX_DIMENSION, quality = UPLOAD_JPEG_QUALITY } = {},
+): Promise<{ body: Blob; contentType: string; ext: string }> {
+  const fallbackExt = file.name.split(".").pop() ?? "jpg";
+  const fallback = { body: file, contentType: file.type || "image/jpeg", ext: fallbackExt };
+
+  if (typeof document === "undefined" || typeof createImageBitmap !== "function") {
+    return fallback;
+  }
+
+  try {
+    const bitmap = await createImageBitmap(file);
+    try {
+      const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
+      const width = Math.max(1, Math.round(bitmap.width * scale));
+      const height = Math.max(1, Math.round(bitmap.height * scale));
+
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return fallback;
+
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(bitmap, 0, 0, width, height);
+
+      const compressed = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob((blob) => resolve(blob), "image/jpeg", quality),
+      );
+      if (!compressed || compressed.size >= file.size) {
+        return fallback;
+      }
+      return { body: compressed, contentType: "image/jpeg", ext: "jpg" };
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    return fallback;
+  }
+}
+
 export async function uploadImage(file: File): Promise<string> {
-  const ext = file.name.split(".").pop() ?? "jpg";
+  const { body, contentType, ext } = await compressImageForUpload(file);
   const path = `${crypto.randomUUID()}.${ext}`;
-  const { error } = await supabase.storage.from(BUCKET).upload(path, file, { contentType: file.type });
+  const { error } = await supabase.storage.from(BUCKET).upload(path, body, { contentType });
   if (error) throw new Error(error.message);
   return path;
 }
